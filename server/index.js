@@ -1182,30 +1182,11 @@ app.get('/api/export/csv', (req, res) => {
 // Start Server
 app.listen(PORT, async () => {
   console.log(`LitPulse OS running on http://localhost:${PORT}`);
-  if (global.gc) global.gc();
-
-  // Defer background geocoding sweep so server cold boot stays lean (<250MB)
-  setTimeout(() => {
+  if (global.gc) {
     try {
-      db.startAutoGeocoding();
-    } catch (e) {
-      console.error('[TRIS Auto-Geocoder] Deferred sweep error:', e.message);
-    }
-  }, 30000);
-
-  // Defer background CRM sync to prevent memory spike on container boot
-  if (hubspotService.isConfigured()) {
-    setTimeout(async () => {
-      try {
-        console.log('[HubSpot] Initiating deferred background CRM contact sync...');
-        const result = await hubspotService.syncHubSpotWithCases(db.getCases());
-        db.recomputeScoresAndBuildings(false);
-        db.save();
-        if (global.gc) global.gc();
-        console.log(`[HubSpot] Startup sync complete: matched ${result.matched} cases with ${result.assigned} assigned reps.`);
-      } catch (err) {
-        console.error('[HubSpot] Background startup sync error:', err.message);
-      }
-    }, 60000);
+      global.gc();
+      const mem = process.memoryUsage();
+      console.log(`[Memory Profile] Cold boot complete: RSS ${Math.round(mem.rss / 1024 / 1024)}MB, Heap ${Math.round(mem.heapUsed / 1024 / 1024)}MB`);
+    } catch (_) {}
   }
 });

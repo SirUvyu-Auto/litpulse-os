@@ -64,7 +64,7 @@
         <span>More views</span>
       </div>
       <div id="navMoreSection" style="display:none">
-        <div class="nav-item" data-page="forecast" onclick="navigateToPage('forecast')">
+        <div class="nav-item" data-page="forecast" data-requires-revenue="true" onclick="navigateToPage('forecast')">
           <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>Revenue Forecast</span>
         </div>
@@ -103,8 +103,8 @@
         </div>
       </div>
 
-      <div class="nav-label" style="margin-top:14px;">Operations</div>
-      <div class="nav-item" data-page="admin" onclick="navigateToPage('admin')">
+      <div class="nav-label" data-requires-admin="true" style="margin-top:14px;">Operations</div>
+      <div class="nav-item" data-page="admin" data-requires-admin="true" onclick="navigateToPage('admin')">
         <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
         <span>Admin Ingestion</span>
         <span style="width:6px;height:6px;border-radius:50%;background:var(--status-emerald);margin-left:auto;"></span>
@@ -112,11 +112,14 @@
     </nav>
 
     <div class="sidebar-footer">
-      <div class="user-avatar">LM</div>
-      <div>
-        <div class="user-name">Lit&amp;More Team</div>
-        <div class="user-role">Trial Intelligence</div>
+      <div class="user-avatar" id="sidebarUserAvatar">LM</div>
+      <div style="flex:1;min-width:0;">
+        <div class="user-name" id="sidebarUserName" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Lit&amp;More Team</div>
+        <div class="user-role" id="sidebarUserRole">Trial Intelligence</div>
       </div>
+      <a href="/auth/logout" title="Sign out of TRIS" style="color:var(--text-muted);padding:4px;border-radius:6px;display:inline-flex;align-items:center;text-decoration:none;transition:color 0.15s;" onmouseover="this.style.color='#F87171'" onmouseout="this.style.color='var(--text-muted)'">
+        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      </a>
     </div>
   </aside>
 
@@ -423,7 +426,7 @@
             <div class="kpi-value" id="kpiOverviewUnassigned" style="color:var(--status-crimson);">0</div>
             <div class="kpi-sub">Urgent targets with no HubSpot owner</div>
           </div>
-          <div class="kpi" onclick="openDrill('outreach')">
+          <div class="kpi" data-requires-revenue="true" onclick="openDrill('outreach')">
             <div class="kpi-label"><span>Revenue This Week</span><span class="kpi-chevron">›</span></div>
             <div class="kpi-value" id="kpiOverviewRevenue" style="color:var(--status-emerald);">$0</div>
             <div class="kpi-sub" id="kpiOverviewRevenueSub">Expected revenue across week trials</div>
@@ -775,7 +778,7 @@
               <span style="width:7px;height:7px;border-radius:50%;background:#F59E0B;display:inline-block;"></span>
               Local JSON Storage (PostgreSQL Offline)
             </span>
-            <button class="filter-chip" style="background:rgba(59,130,246,0.15);color:#93C5FD;border-color:rgba(59,130,246,0.35);cursor:pointer;padding:8px 16px;display:flex;align-items:center;gap:6px;font-weight:600;" onclick="openWeightsControlModal()" title="Configure Key Variables and Heat Map weighting engine">
+            <button class="filter-chip" data-requires-admin="true" style="background:rgba(59,130,246,0.15);color:#93C5FD;border-color:rgba(59,130,246,0.35);cursor:pointer;padding:8px 16px;display:flex;align-items:center;gap:6px;font-weight:600;" onclick="openWeightsControlModal()" title="Configure Key Variables and Heat Map weighting engine">
               <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 3v18M3 9l9-6 9 6M6 14l-3 4h6l-3-4zM18 14l-3 4h6l-3-4z"/></svg>
               Key Variables Engine
             </button>
@@ -1429,7 +1432,7 @@
             <textarea id="editBldgSecurityInput" rows="2" style="width: 100%; background: var(--bg-dark-3); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; color: #FFFFFF; font-size: 12px; resize: vertical;"></textarea>
           </div>
         </div>
-        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;">
+        <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px;" data-requires-field-write="true">
           <button class="btn-export" style="background: transparent; color: var(--text-muted);" onclick="toggleBuildingAccessEdit(false)">Cancel</button>
           <button class="btn-export" style="background: var(--status-crimson); color: #FFFFFF;" onclick="saveBuildingAccessNotes()">Save Courier Logistics</button>
         </div>
@@ -1624,7 +1627,7 @@
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-          <div>
+          <div data-requires-revenue="true">
             <label style="font-size:11px;font-weight:600;color:var(--text-muted);display:block;margin-bottom:4px;">Potential Binder Value ($)</label>
             <input type="number" id="feedbackValueInput" placeholder="e.g. 12500" style="width:100%;background:var(--bg-dark-3);border:1px solid var(--border);border-radius:6px;padding:8px;color:#FFF;font-size:12px;">
           </div>

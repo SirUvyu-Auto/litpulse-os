@@ -3540,3 +3540,24 @@ table.data-table {
   color: var(--text-muted);
 }
 
+
+
+/* Role-Based View Restrictions (MS-03 Section 4: Who Sees What) */
+body.hide-admin [data-requires-admin="true"] {
+  display: none !important;
+}
+body.hide-revenue [data-requires-revenue="true"] {
+  display: none !important;
+}
+body.read-only-mode [data-requires-field-write="true"],
+body.read-only-mode button[onclick*="openDropFeedbackModal"],
+body.read-only-mode button[onclick*="toggleBuildingAccessEdit"],
+body.read-only-mode button[onclick*="openResolveHoldModal"],
+body.read-only-mode button[onclick*="saveBuildingAccessNotes"] {
+  display: none !important;
+}
+body.read-only-mode select[onchange*="updateLeadStatus"],
+body.read-only-mode select[onchange*="handleStatusChange"] {
+  pointer-events: none;
+  opacity: 0.7;
+}

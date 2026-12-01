@@ -225,8 +225,79 @@ let currentBuildingData = null;
 let currentBuildingCases = [];
 let walkableClustersCache = [];
 
+// Authenticated User & Role Permissions (MS-03 Section 4: Who Sees What)
+window.currentUser = {
+  email: '',
+  name: 'Lit&More Team',
+  role: 'field',
+  permissions: {
+    role: 'field',
+    label: 'Field',
+    canViewRevenue: false,
+    canAccessAdmin: false,
+    canWrite: false,
+    canEditFieldOps: true,
+    isReadOnly: false
+  }
+};
+
+function canViewRevenue() {
+  return Boolean(window.currentUser && window.currentUser.permissions && window.currentUser.permissions.canViewRevenue);
+}
+
+function canAccessAdmin() {
+  return Boolean(window.currentUser && window.currentUser.permissions && window.currentUser.permissions.canAccessAdmin);
+}
+
+function canEditFieldOps() {
+  return Boolean(window.currentUser && window.currentUser.permissions && window.currentUser.permissions.canEditFieldOps);
+}
+
+function isReadOnlyUser() {
+  return Boolean(window.currentUser && window.currentUser.permissions && window.currentUser.permissions.isReadOnly);
+}
+
+function applyUserRoleUI() {
+  const user = window.currentUser || {};
+  const perms = user.permissions || {};
+  const role = user.role || 'field';
+
+  document.body.classList.remove('role-admin', 'role-operations', 'role-field', 'hide-admin', 'hide-revenue', 'read-only-mode');
+  document.body.classList.add(`role-${role}`);
+  if (!perms.canAccessAdmin) document.body.classList.add('hide-admin');
+  if (!perms.canViewRevenue) document.body.classList.add('hide-revenue');
+  if (perms.isReadOnly) document.body.classList.add('read-only-mode');
+
+  const nameEl = document.getElementById('sidebarUserName');
+  const roleEl = document.getElementById('sidebarUserRole');
+  const avatarEl = document.getElementById('sidebarUserAvatar');
+  if (nameEl && user.name) nameEl.textContent = user.name;
+  if (roleEl && perms.label) roleEl.textContent = perms.label;
+  if (avatarEl && user.name) {
+    const parts = String(user.name).trim().split(/\s+/);
+    const initials = parts.length >= 2 ? (parts[0][0] + parts[parts.length - 1][0]) : String(user.name).slice(0, 2);
+    avatarEl.textContent = initials.toUpperCase();
+  }
+}
+
+async function loadCurrentUserRole() {
+  try {
+    const res = await fetch('/api/auth/me');
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.authenticated && data.user) {
+        window.currentUser = data.user;
+      }
+    }
+  } catch (err) {
+    console.warn('[Auth] Failed to fetch session role:', err.message);
+  }
+  applyUserRoleUI();
+}
+
 // Formatter Helpers
 function formatCurrency(val) {
+  if (!canViewRevenue()) return '-';
   if (val === null || val === undefined || isNaN(val)) return '$0';
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(val);
 }
@@ -296,6 +367,14 @@ function closeMobileSidebar() {
 
 // Navigation between Sidebar Pages
 function navigateToPage(pageKey) {
+  if (pageKey === 'admin' && !canAccessAdmin()) {
+    showToast('Admin Ingestion is restricted to Admin accounts.');
+    pageKey = 'overview';
+  }
+  if (pageKey === 'forecast' && !canViewRevenue()) {
+    showToast('Revenue Forecast is restricted for your account role.');
+    pageKey = 'overview';
+  }
   activePage = pageKey;
 
   // Auto-close mobile drawer on navigation
@@ -4220,6 +4299,7 @@ async function openDossier(caseId) {
     const isAwaitingFirmDossier = !c.firm || c.firm === 'Awaiting Appearance' || /^(plaintiff|defense|unknown firm)$/i.test(c.firm);
     const isProSeDossier = Boolean(c.is_pro_se) || c.firm === 'Pro Se / Self-Represented';
 
+    const showMoney = canViewRevenue();
     const isClientDossier = !isAwaitingFirmDossier && !isProSeDossier && (Boolean(c.is_client) || (fin.total_billed > 0) || c.hubspot_status === 'Booked' || c.hubspot_status === 'Won' || c.hubspot_status === 'Signed');
 
     let clientStatusBadge = '';
@@ -4227,15 +4307,18 @@ async function openDossier(caseId) {
 
     if (isClientDossier) {
       clientStatusBadge = `<span class="badge-client" style="font-size:11px;padding:3px 9px;">● EXISTING CLIENT</span>`;
+      const invoicedRightBlock = showMoney
+        ? `<div style="text-align:right;">
+             <span style="font-size:10px;color:var(--text-muted);text-transform:uppercase;">Lifetime Invoiced</span>
+             <div style="font-size:14px;font-weight:700;color:#34D399;font-family:var(--font-mono);">${formatCurrency(fin.total_billed || 0)}</div>
+           </div>`
+        : `<span class="status-pill clean" style="font-size:10.5px;color:#34D399;background:rgba(16,185,129,0.15);border:1px solid rgba(16,185,129,0.3);">Verified Client</span>`;
       clientCallout = `<div style="padding:10px 12px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);border-radius:6px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;">
            <div>
              <span style="font-weight:700;color:#34D399;font-size:12px;">Active Client Account (QuickBooks Verified)</span>
              <div style="font-size:11px;color:var(--text-sub);margin-top:2px;">Prior business history on file. Approach as existing client relationship.</div>
            </div>
-           <div style="text-align:right;">
-             <span style="font-size:10px;color:var(--text-muted);text-transform:uppercase;">Lifetime Invoiced</span>
-             <div style="font-size:14px;font-weight:700;color:#34D399;font-family:var(--font-mono);">${formatCurrency(fin.total_billed || 0)}</div>
-           </div>
+           ${invoicedRightBlock}
          </div>`;
     } else if (isProSeDossier) {
       clientStatusBadge = `<span class="badge-prospect" style="font-size:11px;padding:3px 9px;background:rgba(239,68,68,0.15);color:#F87171;border:1px solid rgba(239,68,68,0.3);">PRO SE LITIGANT</span>`;
@@ -4266,23 +4349,8 @@ async function openDossier(caseId) {
          </div>`;
     }
 
-    const integrationsCard = `
-      <div class="dossier-grid" style="margin-top:14px;">
-        <div class="dossier-card" style="grid-column: 1 / -1;">
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;border-bottom:1px solid var(--border);padding-bottom:8px;flex-wrap:wrap;gap:8px;">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <div class="dossier-card-title" style="margin-bottom:0;">Client Account &amp; Financial History</div>
-              ${clientStatusBadge}
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <span style="font-size:10px;padding:2px 8px;border-radius:12px;background:rgba(22,163,74,0.15);color:#4ade80;border:1px solid rgba(22,163,74,0.3);font-weight:600;">QuickBooks: Read-Only</span>
-              <span style="font-size:10px;padding:2px 8px;border-radius:12px;background:rgba(249,115,22,0.15);color:#f97316;border:1px solid rgba(249,115,22,0.3);font-weight:600;">HubSpot: Read-Only</span>
-            </div>
-          </div>
-
-          ${clientCallout}
-
-          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(140px, 1fr));gap:10px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:14px;">
+    const financialSummaryGrid = showMoney
+      ? `<div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(140px, 1fr));gap:10px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:14px;">
             <div>
               <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;">Billed Retainer</div>
               <div style="font-size:14px;font-weight:700;color:var(--status-emerald);font-family:monospace;">${formatCurrency(fin.total_billed || 0)}</div>
@@ -4299,7 +4367,32 @@ async function openDossier(caseId) {
               <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;">Account Status</div>
               <div style="font-size:12.5px;font-weight:700;color:var(--text-white);">${escapeHtml(fin.billing_status || 'Active')}</div>
             </div>
+          </div>`
+      : `<div style="display:flex;justify-content:space-between;align-items:center;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-bottom:14px;">
+            <div>
+              <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;">Account Status</div>
+              <div style="font-size:12.5px;font-weight:700;color:var(--text-white);">${escapeHtml(fin.billing_status || (isClientDossier ? 'Active Client' : 'Prospect'))}</div>
+            </div>
+            <div style="font-size:11px;color:var(--text-muted);">Financial totals hidden for ${escapeHtml(window.currentUser?.permissions?.label || 'your role')}</div>
+          </div>`;
+
+    const integrationsCard = `
+      <div class="dossier-grid" style="margin-top:14px;">
+        <div class="dossier-card" style="grid-column: 1 / -1;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;border-bottom:1px solid var(--border);padding-bottom:8px;flex-wrap:wrap;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="dossier-card-title" style="margin-bottom:0;">${showMoney ? 'Client Account &amp; Financial History' : 'Client History (QuickBooks &amp; HubSpot)'}</div>
+              ${clientStatusBadge}
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <span style="font-size:10px;padding:2px 8px;border-radius:12px;background:rgba(22,163,74,0.15);color:#4ade80;border:1px solid rgba(22,163,74,0.3);font-weight:600;">QuickBooks: Read-Only</span>
+              <span style="font-size:10px;padding:2px 8px;border-radius:12px;background:rgba(249,115,22,0.15);color:#f97316;border:1px solid rgba(249,115,22,0.3);font-weight:600;">HubSpot: Read-Only</span>
+            </div>
           </div>
+
+          ${clientCallout}
+
+          ${financialSummaryGrid}
 
           <div style="max-height:220px;overflow-y:auto;padding-right:4px;">
             ${timelineHtml}
@@ -5111,7 +5204,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // Bootstrapping
-window.addEventListener('DOMContentLoaded', () => {
+window.addEventListener('DOMContentLoaded', async () => {
+  await loadCurrentUserRole();
   restoreCachedCounts();
   setupDualScroll('outreachTopScroll', 'outreachTableWrap', 'outreachTable');
   setupDualScroll('largeMattersTopScroll', 'largeMattersTableWrap', 'largeMattersTable');
@@ -5121,7 +5215,9 @@ window.addEventListener('DOMContentLoaded', () => {
 
   navigateToPage('overview');
   loadOverviewPage();
-  loadAdminStats();
+  if (canAccessAdmin()) {
+    loadAdminStats();
+  }
   prefetchAllTabs();
   startRealtimeSync();
 });

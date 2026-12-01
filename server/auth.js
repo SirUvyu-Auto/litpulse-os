@@ -12,6 +12,160 @@ const AUTH_ENABLED = process.env.AUTH_ENABLED !== 'false';
 // 30 Days session duration (in milliseconds)
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
+// Role-Based Access Control (MS-03 Section 4: Who Sees What)
+// Configurable via env vars (comma-separated emails) with verified company defaults
+const DEFAULT_ADMIN_EMAILS = [
+  'lincon@collegeproduce.com',
+  'barbrah@collegeproduce.com',
+  'kmdavis@collegeproduce.com',
+  'kmdavis@litnmore.com',
+  'kris@collegeproduce.com',
+  'msooley@litnmore.com',
+  'sooley@collegeproduce.com',
+  'bravin@collegeproduce.com'
+];
+
+const DEFAULT_OPERATIONS_EMAILS = [
+  'operations@litnmore.com',
+  'operations@collegeproduce.com'
+];
+
+function parseEmailList(envVal, fallbackList) {
+  if (envVal && typeof envVal === 'string' && envVal.trim()) {
+    return new Set(envVal.split(',').map(e => e.trim().toLowerCase()).filter(Boolean));
+  }
+  return new Set(fallbackList.map(e => e.toLowerCase()));
+}
+
+function resolveUserRole(email) {
+  const normalized = String(email || '').trim().toLowerCase();
+  const adminSet = parseEmailList(process.env.TRIS_ADMIN_EMAILS, DEFAULT_ADMIN_EMAILS);
+  const opsSet = parseEmailList(process.env.TRIS_OPERATIONS_EMAILS, DEFAULT_OPERATIONS_EMAILS);
+  const fieldSet = parseEmailList(process.env.TRIS_FIELD_EMAILS, []);
+
+  if (adminSet.has(normalized)) return 'admin';
+  if (opsSet.has(normalized)) return 'operations';
+  if (fieldSet.has(normalized)) return 'field';
+  // Safe default: any other authenticated company user gets Field role (no admin, no money shown)
+  return 'field';
+}
+
+function getRolePermissions(role) {
+  switch (role) {
+    case 'admin':
+      return {
+        role: 'admin',
+        label: 'Admin',
+        canViewRevenue: true,
+        canAccessAdmin: true,
+        canWrite: true,
+        canEditFieldOps: true,
+        isReadOnly: false
+      };
+    case 'operations':
+      return {
+        role: 'operations',
+        label: 'Operations (Read-Only)',
+        canViewRevenue: false,
+        canAccessAdmin: false,
+        canWrite: false,
+        canEditFieldOps: false,
+        isReadOnly: true
+      };
+    case 'field':
+    default:
+      return {
+        role: 'field',
+        label: 'Field',
+        canViewRevenue: false,
+        canAccessAdmin: false,
+        canWrite: false,
+        canEditFieldOps: true,
+        isReadOnly: false
+      };
+  }
+}
+
+const MONEY_FIELD_NAMES = new Set([
+  'ear', 'est_value', 'full_value', 'total_ear', 'week_revenue', 'weekRevenue',
+  'total_revenue', 'totalRevenue', 'pipeline_value', 'pipelineValue',
+  'revenue_total', 'revenueTotal', 'total_billed', 'pending_quotes',
+  'retainer_balance', 'lifetimeSpend', 'lifetime_spend', 'amount', 'margin',
+  'margins', 'unitPrice', 'revenueBenchmark', 'binder_value', 'avg_ear',
+  'expected_revenue', 'projected_revenue', 'total_est_value', 'sum_ear',
+  'firm_ear', 'totalValue', 'revenue'
+]);
+
+function stripDollarText(str) {
+  if (typeof str !== 'string') return str;
+  // Remove dollar amounts like "$16,400", "$4,500.00", "($12k)" while keeping invoice numbers & dates
+  return str
+    .replace(/\s*[-|:]?\s*\$[\d,]+(?:\.\d{1,2})?[kKmM]?\b/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function redactFinancialData(value, parentKey = '') {
+  if (value === null || value === undefined) return value;
+  if (Array.isArray(value)) {
+    return value.map(item => redactFinancialData(item, parentKey));
+  }
+  if (typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value)) {
+      if (MONEY_FIELD_NAMES.has(key)) {
+        out[key] = null;
+      } else if (
+        (parentKey === 'interactions' || value.source_key === 'quickbooks' || value.type === 'invoice') &&
+        (key === 'title' || key === 'description') &&
+        typeof value[key] === 'string'
+      ) {
+        out[key] = stripDollarText(value[key]);
+      } else {
+        out[key] = redactFinancialData(value[key], key);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+function requireAdmin(req, res, next) {
+  if (!req.user || !req.user.permissions || !req.user.permissions.canAccessAdmin) {
+    return res.status(403).json({
+      success: false,
+      error: 'Forbidden: Admin access required for this action.'
+    });
+  }
+  next();
+}
+
+function requireFieldOrAdmin(req, res, next) {
+  if (!req.user || !req.user.permissions || !req.user.permissions.canEditFieldOps) {
+    return res.status(403).json({
+      success: false,
+      error: 'Forbidden: Operations accounts have read-only access.'
+    });
+  }
+  next();
+}
+
+function financialRedactionMiddleware(req, res, next) {
+  if (req.path.startsWith('/api/auth/')) return next();
+  const canViewRevenue = req.user && req.user.permissions && req.user.permissions.canViewRevenue;
+  if (canViewRevenue) return next();
+
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    try {
+      return origJson(redactFinancialData(body));
+    } catch (err) {
+      return origJson(body);
+    }
+  };
+  next();
+}
+
 function signToken(payload) {
   const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
@@ -178,12 +332,35 @@ router.get('/auth/logout', (req, res) => {
 
 // 4. Current User Session Check
 router.get('/api/auth/me', (req, res) => {
+  if (!AUTH_ENABLED) {
+    const devRole = (process.env.LOCAL_DEV_ROLE || 'admin').toLowerCase();
+    const permissions = getRolePermissions(devRole);
+    return res.json({
+      authenticated: true,
+      user: {
+        email: `local-${devRole}@collegeproduce.com`,
+        name: `Local ${permissions.label}`,
+        role: permissions.role,
+        permissions
+      }
+    });
+  }
   const cookie = getCookie(req.headers.cookie, 'tris_session');
   const user = verifyToken(cookie);
   if (!user) {
     return res.status(401).json({ authenticated: false });
   }
-  res.json({ authenticated: true, user: { email: user.email, name: user.name } });
+  const role = resolveUserRole(user.email);
+  const permissions = getRolePermissions(role);
+  res.json({
+    authenticated: true,
+    user: {
+      email: user.email,
+      name: user.name,
+      role,
+      permissions
+    }
+  });
 });
 
 // 5. Branded Login Page
@@ -319,6 +496,14 @@ router.get('/login', (req, res) => {
 // 6. Protection Middleware
 function protect(req, res, next) {
   if (!AUTH_ENABLED) {
+    const devRole = (process.env.LOCAL_DEV_ROLE || 'admin').toLowerCase();
+    const permissions = getRolePermissions(devRole);
+    req.user = {
+      email: `local-${devRole}@collegeproduce.com`,
+      name: `Local ${permissions.label}`,
+      role: permissions.role,
+      permissions
+    };
     return next();
   }
 
@@ -332,7 +517,13 @@ function protect(req, res, next) {
   const user = verifyToken(cookie);
 
   if (user) {
-    req.user = user;
+    const role = resolveUserRole(user.email);
+    const permissions = getRolePermissions(role);
+    req.user = {
+      ...user,
+      role,
+      permissions
+    };
     return next();
   }
 
@@ -353,5 +544,11 @@ module.exports = {
   protect,
   signToken,
   verifyToken,
-  getCookie
+  getCookie,
+  resolveUserRole,
+  getRolePermissions,
+  requireAdmin,
+  requireFieldOrAdmin,
+  redactFinancialData,
+  financialRedactionMiddleware
 };

@@ -33,6 +33,7 @@ app.use(express.json());
 const auth = require('./auth');
 app.use(auth.router);
 app.use(auth.protect);
+app.use(auth.financialRedactionMiddleware);
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
@@ -463,7 +464,7 @@ function parseExcel(filePath, originalFileName = '') {
 // ----------------- API ROUTES ----------------- //
 
 // Admin Stats
-app.get('/api/admin/stats', (req, res) => {
+app.get('/api/admin/stats', auth.requireAdmin, (req, res) => {
   try {
     const stats = db.getAdminStats();
     res.json({ success: true, ...stats });
@@ -473,7 +474,7 @@ app.get('/api/admin/stats', (req, res) => {
 });
 
 // Pipeline Exclusion Audit (Kris Davis Directives: Canonical Matching, Address Correctness, Target Case Preservation)
-app.post('/api/pipeline/exclusion-audit', (req, res) => {
+app.post('/api/pipeline/exclusion-audit', auth.requireAdmin, (req, res) => {
   try {
     const records = Array.isArray(req.body) ? req.body : (req.body?.records || []);
     const report = db.runBatchAudit(records);
@@ -489,7 +490,7 @@ app.post('/api/pipeline/exclusion-audit', (req, res) => {
 });
 
 // Admin File Upload (CSV, XLSX, XLS, TXT)
-app.post('/api/admin/upload', upload.single('file'), (req, res) => {
+app.post('/api/admin/upload', auth.requireAdmin, upload.single('file'), (req, res) => {
   if (global.gc) global.gc();
   let filePath = req.file ? req.file.path : null;
   try {
@@ -546,7 +547,7 @@ app.post('/api/admin/upload', upload.single('file'), (req, res) => {
 });
 
 // Admin Clear All Data (Disabled for safety to prevent accidental total wipes)
-app.post('/api/admin/clear', (req, res) => {
+app.post('/api/admin/clear', auth.requireAdmin, (req, res) => {
   res.status(403).json({
     success: false,
     error: 'Clear All Data is permanently disabled to prevent accidental total data loss. Please use the document log below to delete specific imported files and their associated records.'
@@ -554,7 +555,7 @@ app.post('/api/admin/clear', (req, res) => {
 });
 
 // Admin Delete Specific Ingested Document and remove all its associated data
-app.delete('/api/admin/document/:logId', (req, res) => {
+app.delete('/api/admin/document/:logId', auth.requireAdmin, (req, res) => {
   try {
     const result = db.deleteDocument(req.params.logId);
     if (!result.success) {
@@ -566,7 +567,7 @@ app.delete('/api/admin/document/:logId', (req, res) => {
   }
 });
 
-app.post('/api/admin/document/delete', (req, res) => {
+app.post('/api/admin/document/delete', auth.requireAdmin, (req, res) => {
   try {
     const logId = req.body?.logId || req.body?.log_id;
     if (!logId) return res.status(400).json({ success: false, error: 'Missing logId parameter' });
@@ -590,7 +591,7 @@ app.get('/api/geocoding/status', (req, res) => {
   }
 });
 
-app.post('/api/geocoding/start', async (req, res) => {
+app.post('/api/geocoding/start', auth.requireAdmin, async (req, res) => {
   try {
     const stats = await db.startAutoGeocoding();
     res.json({ success: true, message: 'Auto-geocoding worker triggered.', ...stats });
@@ -723,7 +724,7 @@ app.get('/api/crm/owners', async (req, res) => {
 });
 
 // QuickBooks OAuth 2.0 Connect Route
-app.get('/api/integrations/quickbooks/connect', (req, res) => {
+app.get('/api/integrations/quickbooks/connect', auth.requireAdmin, (req, res) => {
   const authUri = quickbooksService.getAuthUri();
   if (!authUri) {
     return res.status(400).send('QuickBooks CLIENT_ID and CLIENT_SECRET missing in .env file. Please populate .env credentials first.');
@@ -732,7 +733,7 @@ app.get('/api/integrations/quickbooks/connect', (req, res) => {
 });
 
 // QuickBooks OAuth 2.0 Callback Route
-app.get('/api/integrations/quickbooks/callback', async (req, res) => {
+app.get('/api/integrations/quickbooks/callback', auth.requireAdmin, async (req, res) => {
   const fullUrl = req.protocol + '://' + req.get('host') + req.originalUrl;
   const result = await quickbooksService.handleCallback(fullUrl, req.query && req.query.realmId);
   if (result && result.success) {
@@ -752,7 +753,7 @@ app.get('/api/heatmap/weights', (req, res) => {
   }
 });
 
-app.post('/api/heatmap/weights', (req, res) => {
+app.post('/api/heatmap/weights', auth.requireAdmin, (req, res) => {
   try {
     const newWeights = db.setWeights(req.body.weights || req.body);
     res.json({ success: true, message: 'Heat Map key variables and weighting engine updated.', weights: newWeights });
@@ -771,9 +772,13 @@ app.get('/api/deliveries/conversions', (req, res) => {
   }
 });
 
-app.post('/api/deliveries/conversion', (req, res) => {
+app.post('/api/deliveries/conversion', auth.requireFieldOrAdmin, (req, res) => {
   try {
-    const conversion = db.addCookieDropConversion(req.body);
+    const payload = { ...req.body };
+    if (!req.user?.permissions?.canViewRevenue) {
+      delete payload.binder_value;
+    }
+    const conversion = db.addCookieDropConversion(payload);
     res.json({
       success: true,
       message: 'Cookie-drop feedback successfully logged and fed back into Heat Map priority system.',
@@ -786,7 +791,7 @@ app.post('/api/deliveries/conversion', (req, res) => {
 });
 
 // Live HubSpot CRM Matcher & Auto-Assign Sync Endpoint
-app.post('/api/integrations/hubspot/sync', async (req, res) => {
+app.post('/api/integrations/hubspot/sync', auth.requireAdmin, async (req, res) => {
   try {
     const result = await hubspotService.syncHubSpotWithCases(db.getCases());
     db.recomputeScoresAndBuildings(true);
@@ -813,7 +818,7 @@ app.get('/api/building/:id', (req, res) => {
 });
 
 // Update Building Parking & Security Access Notes
-app.post('/api/building/:id/access', async (req, res) => {
+app.post('/api/building/:id/access', auth.requireFieldOrAdmin, async (req, res) => {
   try {
     const { parking_notes, security_notes } = req.body;
     const b = await db.updateBuildingAccess(req.params.id, parking_notes, security_notes);
@@ -825,7 +830,7 @@ app.post('/api/building/:id/access', async (req, res) => {
 });
 
 // Resolve Delivery Data Hold (update physical address, suite, geocode, and release hold)
-app.post('/api/building/:id/resolve-hold', async (req, res) => {
+app.post('/api/building/:id/resolve-hold', auth.requireFieldOrAdmin, async (req, res) => {
   try {
     const updated = await db.resolveBuildingHold(req.params.id, req.body);
     if (!updated) return res.status(404).json({ success: false, error: 'Building not found' });
@@ -914,7 +919,7 @@ app.get('/api/building/:id/export-csv', (req, res) => {
 });
 
 // Geocode buildings endpoint (Top 100 or All Buildings)
-app.post('/api/deliveries/geocode', async (req, res) => {
+app.post('/api/deliveries/geocode', auth.requireAdmin, async (req, res) => {
   try {
     const scope = req.body && req.body.scope ? req.body.scope : 'top100';
     if (scope === 'all') {
@@ -950,7 +955,7 @@ app.post('/api/lead/assign', (req, res) => {
 });
 
 // Update Lead Outreach Status
-app.post('/api/lead/status', (req, res) => {
+app.post('/api/lead/status', auth.requireFieldOrAdmin, (req, res) => {
   const { case_id, status } = req.body;
   if (!case_id || !status) {
     return res.status(400).json({ success: false, error: 'Missing case_id or status' });
@@ -972,7 +977,7 @@ app.get('/api/behavior', (req, res) => {
 });
 
 // Geocode Commercial Office Buildings
-app.post('/api/deliveries/geocode', async (req, res) => {
+app.post('/api/deliveries/geocode', auth.requireAdmin, async (req, res) => {
   try {
     const scope = req.body?.scope || 'top100';
     const result = await db.geocodeBuildings(scope);
@@ -1109,23 +1114,32 @@ app.get('/api/export/csv', (req, res) => {
   }
 
   // Judges Export
+  const canViewRevenue = Boolean(req.user && req.user.permissions && req.user.permissions.canViewRevenue);
   if (key === 'judges') {
-    const headers = [
-      'Judge Name', 'Court', 'Division', 'Active Trials', 'Earliest Trial Date',
-      'High-EAR Matters', 'Total EAR Pipeline ($)', 'Average Priority Score'
-    ];
+    const headers = canViewRevenue
+      ? ['Judge Name', 'Court', 'Division', 'Active Trials', 'Earliest Trial Date', 'High-EAR Matters', 'Total EAR Pipeline ($)', 'Average Priority Score']
+      : ['Judge Name', 'Court', 'Division', 'Active Trials', 'Earliest Trial Date', 'Average Priority Score'];
     const csvLines = [headers.join(',')];
     rows.forEach(j => {
-      const vals = [
-        `"${(j.judge_name || '').replace(/"/g, '""')}"`,
-        `"${j.court || 'S.D. Fla.'}"`,
-        `"${j.division || ''}"`,
-        `"${j.active_trials || 0}"`,
-        `"${j.earliest_trial || 'TBD'}"`,
-        `"${j.high_ear_cases || 0}"`,
-        `"${j.total_ear || 0}"`,
-        `"${j.avg_priority || 70}"`
-      ];
+      const vals = canViewRevenue
+        ? [
+            `"${(j.judge_name || '').replace(/"/g, '""')}"`,
+            `"${j.court || 'S.D. Fla.'}"`,
+            `"${j.division || ''}"`,
+            `"${j.active_trials || 0}"`,
+            `"${j.earliest_trial || 'TBD'}"`,
+            `"${j.high_ear_cases || 0}"`,
+            `"${j.total_ear || 0}"`,
+            `"${j.avg_priority || 70}"`
+          ]
+        : [
+            `"${(j.judge_name || '').replace(/"/g, '""')}"`,
+            `"${j.court || 'S.D. Fla.'}"`,
+            `"${j.division || ''}"`,
+            `"${j.active_trials || 0}"`,
+            `"${j.earliest_trial || 'TBD'}"`,
+            `"${j.avg_priority || 70}"`
+          ];
       csvLines.push(vals.join(','));
     });
     res.setHeader('Content-Type', 'text/csv');
@@ -1134,12 +1148,19 @@ app.get('/api/export/csv', (req, res) => {
   }
 
   // Standard Cases / Attorney Outreach Export
-  const headers = [
-    'Target ID', 'Party Side', 'Case ID', 'Caption', 'Lead Attorney', 'Firm', 'Case Outcome', 'Re-Hit Status', 'Date Contacted', 'Prior Matter', 'Firm Address', 'Firm City', 'Trial City', 'Court',
-    'Division', 'Judge', 'Trial Date', 'Days Until', 'Priority Score', 'EAR ($)',
-    'Trial Probability (%)', 'Direct Phone', 'Direct Email', 'Assigned To', 'CRM Status',
-    'Notes'
-  ];
+  const headers = canViewRevenue
+    ? [
+        'Target ID', 'Party Side', 'Case ID', 'Caption', 'Lead Attorney', 'Firm', 'Case Outcome', 'Re-Hit Status', 'Date Contacted', 'Prior Matter', 'Firm Address', 'Firm City', 'Trial City', 'Court',
+        'Division', 'Judge', 'Trial Date', 'Days Until', 'Priority Score', 'EAR ($)',
+        'Trial Probability (%)', 'Direct Phone', 'Direct Email', 'Assigned To', 'CRM Status',
+        'Notes'
+      ]
+    : [
+        'Target ID', 'Party Side', 'Case ID', 'Caption', 'Lead Attorney', 'Firm', 'Case Outcome', 'Re-Hit Status', 'Date Contacted', 'Prior Matter', 'Firm Address', 'Firm City', 'Trial City', 'Court',
+        'Division', 'Judge', 'Trial Date', 'Days Until', 'Priority Score',
+        'Trial Probability (%)', 'Direct Phone', 'Direct Email', 'Assigned To', 'CRM Status',
+        'Notes'
+      ];
   const csvLines = [headers.join(',')];
 
   rows.forEach(r => {
@@ -1162,15 +1183,19 @@ app.get('/api/export/csv', (req, res) => {
       `"${(r.judge || '').replace(/"/g, '""')}"`,
       `"${r.trial_date || ''}"`,
       `"${r.days_until !== undefined ? r.days_until : ''}"`,
-      `"${r.priority_score || ''}"`,
-      `"${r.ear || r.est_value || ''}"`,
+      `"${r.priority_score || ''}"`
+    ];
+    if (canViewRevenue) {
+      vals.push(`"${r.ear || r.est_value || ''}"`);
+    }
+    vals.push(
       `"${r.print_likelihood ? r.print_likelihood + '%' : ''}"`,
       `"${r.phone || ''}"`,
       `"${r.email || ''}"`,
       `"${r.assigned_to || 'Unassigned'}"`,
       `"${r.hubspot_status || 'New'}"`,
       `"${(r.notes || '').replace(/"/g, '""')}"`
-    ];
+    );
     csvLines.push(vals.join(','));
   });
 

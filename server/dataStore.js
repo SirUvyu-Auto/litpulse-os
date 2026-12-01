@@ -786,28 +786,36 @@ class DataStore {
     this.saveTimer = null;
     this._lastClockDay = null;
     this.load();
-    this.sanitizeOrphanedContacts();
-    this.refreshDynamicClocks(true);
-    this.recomputeScoresAndBuildings();
+    if (global.gc) global.gc();
+    this.sanitizeOrphanedContacts(false);
+    this.refreshDynamicClocks(true, false);
+    this.recomputeScoresAndBuildings(false, false);
+    if (global.gc) global.gc();
 
     // Initialize PostgreSQL primary store with Local JSON Backup synchronization
+    const localCount = (this.data && Array.isArray(this.data.cases)) ? this.data.cases.length : 0;
     pgStore.init((pgData, mode) => {
-      if (mode === 'postgres' && pgData && Array.isArray(pgData.cases) && pgData.cases.length >= (this.data.cases || []).length) {
+      if (mode === 'postgres' && pgData && Array.isArray(pgData.cases) && pgData.cases.length > (this.data.cases || []).length) {
         this.data = pgData;
+        if (global.gc) global.gc();
         this.sanitizeOrphanedContacts();
         this.refreshDynamicClocks(true);
         this.recomputeScoresAndBuildings();
         this.rebuildBuildingIndex();
+        if (global.gc) global.gc();
       }
       return this.data;
-    });
+    }, localCount);
+  }
+
+  _readAndParseDbFile() {
+    return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
   }
 
   load() {
     try {
       if (fs.existsSync(DB_FILE)) {
-        const raw = fs.readFileSync(DB_FILE, 'utf8');
-        const parsed = JSON.parse(raw);
+        const parsed = this._readAndParseDbFile();
         this.data = {
           cases: Array.isArray(parsed.cases) ? parsed.cases : [],
           buildings: Array.isArray(parsed.buildings) ? parsed.buildings : [],
@@ -827,7 +835,7 @@ class DataStore {
     }
   }
 
-  sanitizeOrphanedContacts() {
+  sanitizeOrphanedContacts(persist = true) {
     if (!this.data || !Array.isArray(this.data.cases)) return;
     let scrubbed = 0;
 
@@ -924,11 +932,11 @@ class DataStore {
 
     if (scrubbed > 0) {
       console.log(`[TRIS Sanitation] Scrubbed ${scrubbed} orphaned contacts, placeholder firm/attorney fields, and historical import log counters.`);
-      this.save(true);
+      if (persist) this.save();
     }
   }
 
-  recomputeScoresAndBuildings(force = false) {
+  recomputeScoresAndBuildings(force = false, persist = true) {
     if (!this.data || !Array.isArray(this.data.cases)) return;
     const cases = this.data.cases;
     if (!cases.length) return;
@@ -1270,7 +1278,7 @@ class DataStore {
     });
 
     this.rebuildBuildingIndex();
-    this.save(true);
+    if (persist) this.save();
     console.log(`[TRIS Engine] Completed recompute. Formed ${this.data.buildings.length} clean Florida delivery buildings.`);
   }
 
@@ -1401,24 +1409,15 @@ class DataStore {
 
     if (this._saveTimer) clearTimeout(this._saveTimer);
 
-    if (sync) {
-      try {
-        fs.writeFileSync(DB_FILE, JSON.stringify(this.data), 'utf8');
-      } catch (err) {
-        this._saveStreaming(true);
-      }
-      return;
-    }
-
-    // 2. Debounced streaming write to prevent event-loop stalls and memory spikes
+    // 2. Always use debounced streaming write (never allocate monolithic 66MB JSON.stringify string)
     this._saveTimer = setTimeout(() => {
       this._saveStreaming(false);
-    }, 300);
+    }, sync ? 50 : 300);
   }
 
   // Dynamic Trial Clock & Scoring Synchronizer:
   // Re-evaluates days_until, urgency scores, and historical statuses relative to America/New_York.
-  refreshDynamicClocks(force = false) {
+  refreshDynamicClocks(force = false, persist = true) {
     if (!this.data || !Array.isArray(this.data.cases) || !this.data.cases.length) return;
     const nowInfo = getNowEasternUtc();
     if (!force && this._lastClockDay === nowInfo.dayKey) {
@@ -1489,7 +1488,7 @@ class DataStore {
     });
 
     this._lastClockDay = nowInfo.dayKey;
-    if (force || expiredCount > 0) {
+    if (persist && (force || expiredCount > 0)) {
       this.save();
     }
   }

@@ -5194,7 +5194,7 @@ async function syncRealtimeData() {
 
 function startRealtimeSync() {
   if (realtimeSyncTimer) clearInterval(realtimeSyncTimer);
-  realtimeSyncTimer = setInterval(syncRealtimeData, 30000);
+  realtimeSyncTimer = setInterval(syncRealtimeData, 120000);
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -5218,7 +5218,6 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (canAccessAdmin()) {
     loadAdminStats();
   }
-  prefetchAllTabs();
   startRealtimeSync();
 });
 

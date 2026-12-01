@@ -10,7 +10,7 @@ class PgStore {
     this.connectionString = process.env.DATABASE_URL || (process.env.NODE_ENV === 'production' ? null : 'postgresql://postgres:postgres@localhost:5432/litpulse');
   }
 
-  async init(initialDataCallback) {
+  async init(initialDataCallback, localCount = 0) {
     if (!this.connectionString) {
       this.isConnected = false;
       this.statusMessage = 'Local JSON Storage Active';
@@ -69,12 +69,14 @@ class PgStore {
         const countRes = await client.query('SELECT COUNT(*)::int AS cnt FROM tris_cases');
         const rowCount = countRes.rows[0]?.cnt || 0;
 
-        if (rowCount > 0) {
-          console.log(`[TRIS PostgreSQL] Loaded ${rowCount} cases verified in PostgreSQL primary store.`);
+        if (rowCount > 0 && rowCount > localCount) {
+          console.log(`[TRIS PostgreSQL] PostgreSQL has ${rowCount} cases (> local ${localCount}). Loading from PostgreSQL primary store...`);
           const pgData = await this.loadAll(client);
           if (pgData && initialDataCallback) {
             initialDataCallback(pgData, 'postgres');
           }
+        } else if (rowCount > 0) {
+          console.log(`[TRIS PostgreSQL] Verified ${rowCount} cases in PostgreSQL (matches local ${localCount}). Skipping duplicate in-memory load to protect 512MB container RAM.`);
         } else if (initialDataCallback) {
           console.log('[TRIS PostgreSQL] Primary tables empty on initial boot. Seeding PostgreSQL from Local JSON Backup...');
           const localData = initialDataCallback(null, 'seed_from_local');

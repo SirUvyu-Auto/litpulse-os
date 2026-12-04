@@ -463,6 +463,17 @@ function parseExcel(filePath, originalFileName = '') {
 
 // ----------------- API ROUTES ----------------- //
 
+// Healthcheck endpoint for Azure Container Apps / App Service / Render probes
+app.get('/health', (req, res) => {
+  const mem = process.memoryUsage();
+  res.json({
+    ok: true,
+    service: 'litpulse-os',
+    rssMB: Math.round(mem.rss / 1024 / 1024),
+    heapMB: Math.round(mem.heapUsed / 1024 / 1024)
+  });
+});
+
 // Admin Stats
 app.get('/api/admin/stats', auth.requireAdmin, (req, res) => {
   try {
